@@ -19,6 +19,7 @@ from app.api.routes import (
     notifications,
     settings as settings_routes,
     submissions,
+    test_lab,
     websites,
 )
 from app.core.config import get_settings
@@ -75,3 +76,4 @@ app.include_router(analytics.router)
 app.include_router(fields.router)
 app.include_router(notifications.router)
 app.include_router(settings_routes.router)
+app.include_router(test_lab.router)

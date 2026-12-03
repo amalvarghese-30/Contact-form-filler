@@ -6,6 +6,7 @@ import {
   BarChart3,
   Bell,
   FileCheck2,
+  FlaskConical,
   Globe,
   LayoutDashboard,
   Menu,
@@ -25,6 +26,7 @@ const NAV_ITEMS = [
   { to: "/analytics", label: "Analytics", icon: BarChart3 },
   { to: "/fields", label: "Field Mapping", icon: SlidersHorizontal },
   { to: "/notifications", label: "Notifications", icon: Bell },
+  { to: "/test-lab", label: "Test Lab", icon: FlaskConical },
   { to: "/settings", label: "Settings", icon: Settings },
 ];
 

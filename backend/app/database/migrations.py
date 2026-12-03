@@ -233,6 +233,38 @@ def run_migrations() -> None:
                 except Exception:
                     pass
 
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS test_lab_config (
+                  id INT PRIMARY KEY,
+                  recipient_email VARCHAR(255) NULL,
+                  smtp_host VARCHAR(255) NULL,
+                  smtp_port INT NOT NULL DEFAULT 587,
+                  smtp_user VARCHAR(255) NULL,
+                  smtp_password VARCHAR(255) NULL,
+                  smtp_use_tls TINYINT(1) NOT NULL DEFAULT 1,
+                  from_email VARCHAR(255) NULL,
+                  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS test_lab_submissions (
+                  id INT AUTO_INCREMENT PRIMARY KEY,
+                  test_case VARCHAR(64) NOT NULL,
+                  page_url VARCHAR(1024) NULL,
+                  recipient_email VARCHAR(255) NULL,
+                  payload_json LONGTEXT NOT NULL,
+                  email_status VARCHAR(32) NOT NULL DEFAULT 'logged_only',
+                  email_error TEXT NULL,
+                  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                  INDEX idx_tls_case_created (test_case, created_at)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+                """
+            )
+
             conn.commit()
         logger.info("Database migrations verified successfully.")
     except Exception as e:

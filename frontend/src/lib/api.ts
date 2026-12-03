@@ -168,4 +168,18 @@ export const api = {
   updateEmailConfig: (payload: Record<string, unknown>) =>
     apiRequest("/email-config", { method: "POST", body: JSON.stringify(payload) }),
   sendTestEmail: () => apiRequest("/test-email", { method: "POST" }),
+
+  // Test Lab
+  getTestLabConfig: () => apiRequest("/test-lab/config"),
+  updateTestLabConfig: (payload: Record<string, unknown>) =>
+    apiRequest("/test-lab/config", { method: "PUT", body: JSON.stringify(payload) }),
+  sendTestLabTestEmail: (recipient_email?: string) =>
+    apiRequest("/test-lab/test-email", {
+      method: "POST",
+      body: JSON.stringify({ recipient_email }),
+    }),
+  listTestLabSubmissions: (limit = 50, offset = 0) =>
+    apiRequest(`/test-lab/submissions?limit=${limit}&offset=${offset}`),
+  clearTestLabSubmissions: () =>
+    apiRequest("/test-lab/submissions", { method: "DELETE" }),
 };

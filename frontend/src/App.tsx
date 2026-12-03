@@ -17,6 +17,7 @@ const AnalyticsPage = React.lazy(() => import("@/pages/AnalyticsPage").then((m) 
 const FieldsPage = React.lazy(() => import("@/pages/FieldsPage").then((m) => ({ default: m.FieldsPage })));
 const NotificationsPage = React.lazy(() => import("@/pages/NotificationsPage").then((m) => ({ default: m.NotificationsPage })));
 const SettingsPage = React.lazy(() => import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage })));
+const TestLabPage = React.lazy(() => import("@/pages/TestLabPage").then((m) => ({ default: m.TestLabPage })));
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -57,6 +58,7 @@ export default function App() {
                 <Route path="/analytics" element={<AnalyticsPage />} />
                 <Route path="/fields" element={<FieldsPage />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
+                <Route path="/test-lab" element={<TestLabPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
