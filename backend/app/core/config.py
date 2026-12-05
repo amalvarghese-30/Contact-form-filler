@@ -87,6 +87,24 @@ class Settings:
         # Security
         self.allow_localhost_testing: bool = _env_bool("ALLOW_LOCALHOST_TESTING", False)
 
+        # CAPTCHA solver
+        self.captcha_api_base: str = _env_str(
+            "CAPTCHA_API_BASE",
+            "https://tools.candiddigital.in/api-hub/api/gateway.php",
+        )
+        self.captcha_endpoint_id: str = _env_str("CAPTCHA_ENDPOINT_ID", "")
+        self.captcha_api_key: str = _env_str("CAPTCHA_API_KEY", "")
+        self.captcha_solve_timeout_sec: int = max(
+            10, _env_int("CAPTCHA_SOLVE_TIMEOUT_SEC", 120)
+        )
+        try:
+            captcha_poll_interval_sec = float(
+                os.getenv("CAPTCHA_POLL_INTERVAL_SEC", "3")
+            )
+        except (TypeError, ValueError):
+            captcha_poll_interval_sec = 3.0
+        self.captcha_poll_interval_sec: float = max(0.1, captcha_poll_interval_sec)
+
 
 @lru_cache()
 def get_settings() -> Settings:

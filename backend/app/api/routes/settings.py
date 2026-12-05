@@ -37,6 +37,13 @@ def get_application_settings():
             "max_retries": settings.max_retries,
             "dry_run": settings.dry_run,
         },
+        "captcha": {
+            "api_base": settings.captcha_api_base,
+            "endpoint_id": settings.captcha_endpoint_id,
+            "api_key_configured": bool(settings.captcha_api_key),
+            "solve_timeout_sec": settings.captcha_solve_timeout_sec,
+            "poll_interval_sec": settings.captcha_poll_interval_sec,
+        },
     }
 
 

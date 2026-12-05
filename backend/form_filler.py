@@ -8,6 +8,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import parse_qs, parse_qsl, urlencode, urljoin, urlparse, urlunparse
+try:
+    from app.services.captcha_solver import CaptchaSolver, CaptchaSolveResult
+except ImportError:
+    from backend.app.services.captcha_solver import CaptchaSolver, CaptchaSolveResult
 
 # Fix for Windows: Set event loop policy for subprocess support (required for Playwright)
 if sys.platform == 'win32':
@@ -1479,6 +1483,214 @@ async def detect_captcha_on_page(page: Page) -> bool:
         pass
     return False
 
+# backend/form_filler.py  — add after detect_captcha_on_page()
+
+async def extract_captcha_sitekey(page) -> dict:
+    """
+    Inspect the page DOM to extract the CAPTCHA type and sitekey.
+    Returns a dict like:
+        {"type": "turnstile", "sitekey": "0x4AAAAAA...", "action": None}
+    or {"type": None} if nothing found.
+    """
+    script = r"""
+    () => {
+        const out = {type: null, sitekey: null, action: null};
+
+        // Cloudflare Turnstile
+        const rc = document.querySelector('.g-recaptcha');
+        if (rc) {
+            const sitekey = rc.getAttribute('data-sitekey');
+            const isV3 = document.querySelector('script[src*="recaptcha/api.js?render="]')
+                || document.querySelector('script[src*="recaptcha/api.js?render"]');
+            out.type = isV3 ? 'recaptcha_v3' : 'recaptcha';
+            out.sitekey = sitekey;
+            return out;
+        }
+
+        // hCaptcha
+        const hc = document.querySelector('.h-captcha, [data-hcaptcha-sitekey]');
+        if (hc) {
+            out.type = 'hcaptcha';
+            out.sitekey = hc.getAttribute('data-sitekey')
+                || hc.getAttribute('data-hcaptcha-sitekey');
+            return out;
+        }
+
+        const ts = document.querySelector(
+            '.cf-turnstile, iframe[src*="challenges.cloudflare.com"]'
+        );
+        if (ts) {
+            out.type = 'turnstile';
+            out.sitekey = ts.getAttribute('data-sitekey')
+                || (ts.querySelector && ts.querySelector('[data-sitekey]')
+                    ? ts.querySelector('[data-sitekey]').getAttribute('data-sitekey')
+                    : null);
+            if (!out.sitekey) {
+                const iframe = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
+                if (iframe) {
+                    const m = iframe.src.match(/[?&](?:k|sitekey)=([^&]+)/);
+                    if (m) out.sitekey = decodeURIComponent(m[1]);
+                }
+            }
+            return out;
+        }
+
+        // Script-based detection (sitekey embedded in JS)
+        const scripts = Array.from(document.scripts).map(s => s.src || '');
+        for (const src of scripts) {
+            if (src.includes('challenges.cloudflare.com/turnstile')) {
+                out.type = 'turnstile';
+                return out;
+            }
+            if (src.includes('recaptcha/api.js')) {
+                const m = src.match(/render=([^&]+)/);
+                out.type = m ? 'recaptcha_v3' : 'recaptcha';
+                if (m) out.sitekey = m[1];
+                return out;
+            }
+            if (src.includes('hcaptcha.com/1/api.js')) {
+                out.type = 'hcaptcha';
+                return out;
+            }
+        }
+
+        return out;
+    }
+    """
+    try:
+        return await page.evaluate(script)
+    except Exception as exc:
+        logger.warning("[CAPTCHA] sitekey extraction failed: %s", exc)
+        return {"type": None, "sitekey": None, "action": None}
+
+
+async def inject_captcha_token(page, captcha_type: str, token: str) -> None:
+    """
+    Inject the solved CAPTCHA token into the page so the form submit works.
+    Handles Turnstile, reCAPTCHA v2/v3, and hCaptcha.
+    """
+    if captcha_type == "turnstile":
+        js = """
+        (token) => {
+            // Fill hidden input
+            let input = document.querySelector('input[name="cf-turnstile-response"]');
+            if (!input) {
+                input = document.createElement('input');
+                input.type = 'hidden';
+                input.name = 'cf-turnstile-response';
+                document.body.appendChild(input);
+            }
+            input.value = token;
+
+            // Invoke callback if present
+            const el = document.querySelector('.cf-turnstile');
+            const cbName = el && el.getAttribute('data-callback');
+            if (cbName && typeof window[cbName] === 'function') {
+                try { window[cbName](token); } catch (e) {}
+            }
+            if (typeof window.turnstileCallback === 'function') {
+                try { window.turnstileCallback(token); } catch (e) {}
+            }
+        }
+        """
+        await page.evaluate(js, token)
+
+    elif captcha_type in ("recaptcha", "recaptcha_v3"):
+        js = """
+        (token) => {
+            // Fill textarea (v2)
+            let ta = document.querySelector('textarea[name="g-recaptcha-response"]');
+            if (!ta) {
+                ta = document.createElement('textarea');
+                ta.name = 'g-recaptcha-response';
+                ta.style.display = 'none';
+                document.body.appendChild(ta);
+            }
+            ta.value = token;
+
+            // v3 also exposes a callback
+            document.querySelectorAll('textarea[name="g-recaptcha-response"]')
+                .forEach(el => { el.value = token; });
+
+            if (window.___grecaptcha_cfg) {
+                try {
+                    const clients = window.___grecaptcha_cfg.clients || {};
+                    Object.keys(clients).forEach(k => {
+                        const c = clients[k];
+                        const cb = c && c.callback;
+                        if (typeof cb === 'function') cb(token);
+                    });
+                } catch (e) {}
+            }
+        }
+        """
+        await page.evaluate(js, token)
+
+    elif captcha_type == "hcaptcha":
+        js = """
+        (token) => {
+            let ta = document.querySelector('textarea[name="h-captcha-response"]');
+            if (!ta) {
+                ta = document.createElement('textarea');
+                ta.name = 'h-captcha-response';
+                ta.style.display = 'none';
+                document.body.appendChild(ta);
+            }
+            ta.value = token;
+
+            const hc = document.querySelector('.h-captcha');
+            const cbName = hc && hc.getAttribute('data-callback');
+            if (cbName && typeof window[cbName] === 'function') {
+                try { window[cbName](token); } catch (e) {}
+            }
+        }
+        """
+        await page.evaluate(js, token)
+
+    logger.info("[CAPTCHA] Token injected for type=%s", captcha_type)
+
+
+async def solve_captcha_on_page(page: Page, page_url: str) -> Tuple[bool, str, Optional[str]]:
+    dom_info = await extract_captcha_sitekey(page)
+    captcha_type = dom_info.get("type")
+    sitekey = dom_info.get("sitekey")
+    action = dom_info.get("action") or "login"
+
+    if not captcha_type:
+        return False, "CAPTCHA type could not be identified", None
+    if not sitekey:
+        return False, f"CAPTCHA sitekey could not be extracted ({captcha_type})", captcha_type
+
+    solver = CaptchaSolver()
+    if captcha_type == "turnstile":
+        result = await solver.solve_turnstile(
+            sitekey=sitekey,
+            pageurl=page_url,
+            action=action,
+            min_score=0.7,
+        )
+    elif captcha_type in ("recaptcha", "recaptcha_v2"):
+        result = await solver.solve_recaptcha_v2(sitekey=sitekey, pageurl=page_url)
+    elif captcha_type == "recaptcha_v3":
+        result = await solver.solve_recaptcha_v3(
+            sitekey=sitekey,
+            pageurl=page_url,
+            action=action,
+            min_score=0.7,
+        )
+    elif captcha_type == "hcaptcha":
+        result = await solver.solve_hcaptcha(sitekey=sitekey, pageurl=page_url)
+    else:
+        return False, f"Unsupported CAPTCHA type: {captcha_type}", captcha_type
+
+    if not result.success or not result.token:
+        return False, result.error or f"CAPTCHA solve failed ({result.status})", captcha_type
+
+    await inject_captcha_token(page, captcha_type, result.token)
+    await page.wait_for_timeout(500)
+    return True, "", captcha_type
+
+    
 def interpret_submission_response(resp_data: Any) -> Tuple[str, str]:
     if not isinstance(resp_data, dict):
         return "unknown", ""
@@ -1997,7 +2209,15 @@ async def process_website_inner(
             status = "skipped"
             error = f"Skipped host {host(url)}"
             normalized_url = canonical_url(url)
-            db.save_submission(website_id, url, normalized_url, status, 0, error)
+            db.save_submission(
+                website_id,
+                url,
+                normalized_url,
+                status,
+                0,
+                error,
+                campaign_id=campaign_id,
+            )
             return {"website_id": website_id, "url": url, "status": status, "filled_fields": 0, "error": error, "mapping": {}}
 
         logger.info("[NAVIGATION] Finding contact page ...")
@@ -2052,11 +2272,31 @@ async def process_website_inner(
 
         # FILL MODE: Full flow (never bypass CAPTCHA)
         if has_captcha:
-            status = "captcha"
-            error = "Captcha detected on page before filling"
-            await maybe_screenshot(page, "captcha_pre", website_id, final_url)
-            sub_id = db.save_submission(website_id, final_url, normalized_url, status, 0, error, campaign_id=campaign_id)
-            return {"website_id": website_id, "url": final_url, "status": status, "filled_fields": 0, "error": error, "mapping": discovered_mapping, "submission_id": sub_id}
+            solved, solve_error, captcha_type = await solve_captcha_on_page(page, final_url)
+            if not solved:
+                status = "captcha"
+                error = f"Captcha solve failed: {solve_error}"
+                logger.warning("[CAPTCHA] %s", error)
+                await maybe_screenshot(page, "captcha_pre", website_id, final_url)
+                sub_id = db.save_submission(
+                    website_id,
+                    final_url,
+                    normalized_url,
+                    status,
+                    0,
+                    error,
+                    campaign_id=campaign_id,
+                )
+                return {
+                    "website_id": website_id,
+                    "url": final_url,
+                    "status": status,
+                    "filled_fields": 0,
+                    "error": error,
+                    "mapping": discovered_mapping,
+                    "submission_id": sub_id,
+                }
+            logger.info("[CAPTCHA] Solved and injected type=%s", captcha_type)
 
         if not form_ok:
             status = "noform"
@@ -2090,7 +2330,15 @@ async def process_website_inner(
             if fill_errors:
                 error = "; ".join(fill_errors)[:500]
             await maybe_screenshot(page, "nofill", website_id, final_url)
-            db.save_submission(website_id, final_url, normalized_url, status, 0, error)
+            db.save_submission(
+                website_id,
+                final_url,
+                normalized_url,
+                status,
+                0,
+                error,
+                campaign_id=campaign_id,
+            )
             return {"website_id": website_id, "url": final_url, "status": status, "filled_fields": 0, "error": error, "mapping": discovered_mapping}
 
         await dismiss_overlays(page)
