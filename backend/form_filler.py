@@ -269,23 +269,25 @@ async def dismiss_overlays(page: Page) -> None:
         except Exception:
             continue
 
-async def wait_for_formish_content(page: Page) -> None:
-    """Wait for form content to be visible and rendered"""
+async def wait_for_formish_content(page: Page, timeout_ms: int = 3000) -> None:
+    """Wait for form content to be visible and rendered without stalling on static no-form pages."""
+    found = False
     try:
-        # Wait for form elements to exist
-        await page.wait_for_selector("form, input, textarea, select, iframe", timeout=8000)
+        await page.wait_for_selector("form, input, textarea, select, iframe", timeout=timeout_ms)
+        found = True
+    except Exception:
+        found = False
+
+    if not found:
+        return
+
+    try:
+        await page.wait_for_selector("input:visible, textarea:visible, select:visible, iframe:visible", timeout=min(timeout_ms, 3000))
     except Exception:
         pass
-    
-    # Wait additional time for visible fields
+
     try:
-        await page.wait_for_selector("input:visible, textarea:visible, select:visible", timeout=5000)
-    except Exception:
-        pass
-    
-    # Additional settle time for dynamic rendering
-    try:
-        await page.wait_for_timeout(1500)
+        await page.wait_for_timeout(800)
     except Exception:
         pass
 
@@ -898,6 +900,15 @@ async def iframe_selector_for_frame(page: Page, fr: Frame) -> Optional[str]:
         iframe_name = await el.get_attribute("name")
         if iframe_name:
             return f"iframe[name='{iframe_name}']"
+        iframe_src = await el.get_attribute("src")
+        if iframe_src:
+            safe_src = iframe_src.replace("'", "\\'")
+            return f"iframe[src='{safe_src}']"
+        iframe_title = await el.get_attribute("title")
+        if iframe_title:
+            safe_title = iframe_title.replace("'", "\\'")
+            return f"iframe[title='{safe_title}']"
+        return "iframe"
     except Exception:
         pass
     return None
@@ -1841,9 +1852,9 @@ async def goto_best_contact_page(page: Page, base_url: str, contact_url_override
     except Exception:
         origin = base_url.rstrip("/")
 
-    for pth in COMMON_CONTACT_PATHS[:10]:
+    for pth in COMMON_CONTACT_PATHS[:5]:
         cand = origin.rstrip("/") + "/" + pth.lstrip("/")
-        ok = await safe_goto(cand)
+        ok = await safe_goto(cand, wait_forms=False)
         if not ok:
             continue
         try:
