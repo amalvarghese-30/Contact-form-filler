@@ -137,11 +137,36 @@ export function TestLabPage() {
 
   const copyText = async (text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(text);
-      toast.success(`Copied ${label}`);
+      if (window.isSecureContext && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+        toast.success(`Copied ${label}`);
+        return;
+      }
     } catch {
-      toast.error("Clipboard permission denied");
+      // Fall through to legacy execCommand copy on HTTP origins
     }
+
+    try {
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.setAttribute("readonly", "");
+      textarea.style.position = "fixed";
+      textarea.style.top = "-9999px";
+      textarea.style.left = "-9999px";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, text.length);
+      const ok = document.execCommand("copy");
+      document.body.removeChild(textarea);
+      if (ok) {
+        toast.success(`Copied ${label}`);
+        return;
+      }
+    } catch {
+      // Ignore and show error toast below
+    }
+    toast.error("Could not copy automatically — please select and copy manually");
   };
 
   const fullUrlForCase = (path: string) => `${origin}${path}`;
