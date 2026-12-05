@@ -231,7 +231,11 @@ async def _execute_campaign_pipeline(campaign_id: int, run_id: int, resume: bool
                     st = str(sr.get("status") or "failed").lower()
                     _update_campaign_website(cw_id, st, submission_id=sr.get("submission_id"), error=sr.get("error"))
 
-                    if st == "scraped":
+                    if st == "scraped" or (
+                        st == "captcha"
+                        and bool(settings.captcha_api_key and settings.captcha_endpoint_id)
+                        and bool(sr.get("mapping"))
+                    ):
                         scraped_targets.append(t)
 
                     agg = _compute_campaign_agg(campaign_id)
