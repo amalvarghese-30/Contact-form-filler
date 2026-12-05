@@ -75,7 +75,7 @@ class CaptchaSolver:
 
     def _headers(self) -> dict:
         return {
-            "Authorization": f"Bearer {self.api_key}",
+            "Authorization": self.api_key,
             "Content-Type": "application/json",
         }
 
@@ -126,6 +126,20 @@ class CaptchaSolver:
                         headers=self._headers(),
                         json=payload,
                     )
+                    status_code = getattr(resp, "status_code", 200)
+                    if 400 <= status_code < 500:
+                        err_body = (getattr(resp, "text", "") or "")[:300]
+                        logger.warning(
+                            "[CAPTCHA] client error %s for payload=%s body=%s",
+                            status_code,
+                            payload,
+                            err_body,
+                        )
+                        return CaptchaSolveResult(
+                            success=False,
+                            status="failed",
+                            error=f"HTTP {status_code}: {err_body}",
+                        )
                     resp.raise_for_status()
                     data = resp.json()
                 logger.info(
@@ -135,11 +149,12 @@ class CaptchaSolver:
                     data.get("service"),
                 )
 
-                if data.get("success") and data.get("status") == "solved":
+                token = data.get("solution_token") or data.get("token")
+                if data.get("success") and (data.get("status") in (None, "solved")) and token:
                     return CaptchaSolveResult(
                         success=True,
-                        status="solved",
-                        token=data.get("token"),
+                        status=data.get("status") or "solved",
+                        token=token,
                         service=data.get("service"),
                         response_time_ms=data.get("response_time_ms"),
                     )
