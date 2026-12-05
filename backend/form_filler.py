@@ -1414,13 +1414,26 @@ async def detect_captcha_on_page(page: Page) -> bool:
             pass
     try:
         t = (await page.title() or "").lower()
-        if "captcha" in t or "just a moment" in t or "cloudflare" in t:
+        if any(x in t for x in ["just a moment", "attention required", "verify you are human", "security check"]):
             return True
     except Exception:
         pass
     try:
         bt = (await page.inner_text("body") or "").lower()
-        if any(x in bt for x in ["captcha", "cloudflare", "turnstile", "hcaptcha", "recaptcha"]):
+        if any(
+            x in bt
+            for x in [
+                "verify you are human",
+                "i'm not a robot",
+                "i am not a robot",
+                "complete the captcha",
+                "checking your browser",
+                "enable javascript and cookies to continue",
+                "cf-turnstile",
+                "g-recaptcha",
+                "h-captcha",
+            ]
+        ):
             return True
     except Exception:
         pass
@@ -1730,6 +1743,21 @@ async def post_nav_settle(page: Page) -> None:
     except Exception:
         pass
 
+async def _page_or_frames_has_form(page: Page) -> bool:
+    """Return True if the main page or any iframe contains a form with >= 2 non-hidden fields."""
+    targets = [page, *page.frames]
+    for target in targets:
+        try:
+            if (
+                await target.locator("form").count() > 0
+                and await target.locator("input:not([type='hidden']), textarea, select").count() >= 2
+            ):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 async def goto_best_contact_page(page: Page, base_url: str, contact_url_override: Optional[str] = None) -> str:
     async def safe_goto(u: str, wait_forms: bool = True) -> bool:
         for attempt_url in with_scheme(u):
@@ -1800,7 +1828,8 @@ async def goto_best_contact_page(page: Page, base_url: str, contact_url_override
         return page.url
 
     try:
-        if await page.locator("form").count() > 0 and await page.locator("input:not([type='hidden']), textarea, select").count() >= 2:
+        await wait_for_formish_content(page)
+        if await _page_or_frames_has_form(page):
             return page.url
     except Exception:
         pass
@@ -1818,10 +1847,13 @@ async def goto_best_contact_page(page: Page, base_url: str, contact_url_override
         if not ok:
             continue
         try:
-            if await page.locator("form").count() > 0 or await page.locator("input, textarea, select").count() > 3:
+            if await _page_or_frames_has_form(page) or await page.locator("input, textarea, select").count() > 3:
                 return page.url
         except Exception:
             return page.url
+
+    # No contact page found among fallbacks; return to the original base_url
+    await safe_goto(base_url, wait_forms=False)
     return page.url
 
 # ---------- Core per-website ----------
