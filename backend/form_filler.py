@@ -1356,27 +1356,32 @@ async def fill_fields(page: Page, mapping: Dict[str, str], values: Dict[str, str
             except Exception:
                 pass
             
-            # Special handling for consent checkbox
-            if cluster == "consent":
+            tag_name = ""
+            input_type = ""
+            try:
+                tag_name = await loc.evaluate("el => el.tagName.toLowerCase()")
+                input_type = await loc.evaluate("el => (el.type || '').toLowerCase()")
+            except Exception:
+                pass
+
+            # Special handling for consent / checkbox / radio
+            if cluster == "consent" or input_type in ("checkbox", "radio"):
                 try:
                     await loc.check(timeout=ACTION_TIMEOUT_MS)
                 except Exception:
                     await loc.click(timeout=ACTION_TIMEOUT_MS)
-            
+
             # Detect if this is a select dropdown
-            elif "select" in selector.lower():
+            elif tag_name == "select" or "select" in selector.lower():
                 # Use select_option for dropdowns
                 try:
-                    # Try selecting by label (human-readable)
                     await loc.select_option(label=val, timeout=ACTION_TIMEOUT_MS)
                 except Exception:
                     try:
-                        # Fallback: try selecting by value attribute
                         await loc.select_option(value=val, timeout=ACTION_TIMEOUT_MS)
                     except Exception:
-                        # Last resort: get first option that matches
                         await loc.select_option(index=1, timeout=ACTION_TIMEOUT_MS)
-            
+
             # Regular text input/textarea
             else:
                 await loc.fill(val, timeout=ACTION_TIMEOUT_MS)
@@ -1392,6 +1397,30 @@ async def fill_fields(page: Page, mapping: Dict[str, str], values: Dict[str, str
         filled_report.append(
             {"cluster": cluster, "selector": selector, "value": val if cluster != "consent" else "CHECKED", "ok": ok, "error": err[:300]}
         )
+
+    # Ensure any remaining required <select> or <input type="checkbox"> won't block HTML5 submit
+    for target in [page, *[fr for fr in page.frames if fr != page.main_frame]]:
+        try:
+            req_selects = target.locator("form select[required]")
+            for idx in range(await req_selects.count()):
+                sel_loc = req_selects.nth(idx)
+                try:
+                    cur_val = await sel_loc.input_value()
+                    if not cur_val:
+                        await sel_loc.select_option(index=1, timeout=3000)
+                except Exception:
+                    pass
+            req_checks = target.locator("form input[type='checkbox'][required]")
+            for idx in range(await req_checks.count()):
+                chk_loc = req_checks.nth(idx)
+                try:
+                    if not await chk_loc.is_checked():
+                        await chk_loc.check(timeout=3000)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     logger.info(f"[FILL RESULT] Filled {filled} fields")
     return filled, errors, filled_report
 
@@ -1471,11 +1500,14 @@ def interpret_submission_response(resp_data: Any) -> Tuple[str, str]:
     return "unknown", combined[:500]
 
 async def success_text_on_page(page: Page) -> bool:
-    try:
-        txt = await page.inner_text("body")
-        return bool(SUCCESS_TEXT_RE.search(txt or ""))
-    except Exception:
-        return False
+    for target in [page, *[fr for fr in page.frames if fr != page.main_frame]]:
+        try:
+            txt = await target.inner_text("body")
+            if SUCCESS_TEXT_RE.search(txt or ""):
+                return True
+        except Exception:
+            continue
+    return False
 
 async def submit_form(page: Page) -> Tuple[bool, str]:
     if page.is_closed():
@@ -1493,27 +1525,29 @@ async def submit_form(page: Page) -> Tuple[bool, str]:
         "button[aria-label*=submit i]",
         "button[aria-label*=send i]",
     ]
-    for loc_str in submit_locators:
-        try:
-            btn_loc = page.locator(loc_str)
-            if await btn_loc.count() == 0:
-                continue
-            btn = await pick_visible_from_locator(btn_loc)
+    targets = [page, *[fr for fr in page.frames if fr != page.main_frame]]
+    for target in targets:
+        for loc_str in submit_locators:
             try:
-                if not await btn.is_visible():
+                btn_loc = target.locator(loc_str)
+                if await btn_loc.count() == 0:
                     continue
+                btn = await pick_visible_from_locator(btn_loc)
+                try:
+                    if not await btn.is_visible():
+                        continue
+                except Exception:
+                    pass
+                logger.info(f"[SUBMIT] Found submit button via {loc_str}")
+                if DRY_RUN:
+                    logger.info("[SUBMIT] DRY_RUN=True -> not clicking submit")
+                    return True, "DRY_RUN: skipped actual submit click"
+                await btn.scroll_into_view_if_needed()
+                await btn.click(timeout=8000)
+                logger.info(f"[SUBMIT] Clicked submit via {loc_str}")
+                return True, ""
             except Exception:
-                pass
-            logger.info(f"[SUBMIT] Found submit button via {loc_str}")
-            if DRY_RUN:
-                logger.info("[SUBMIT] DRY_RUN=True -> not clicking submit")
-                return True, "DRY_RUN: skipped actual submit click"
-            await btn.scroll_into_view_if_needed()
-            await btn.click(timeout=8000)
-            logger.info(f"[SUBMIT] Clicked submit via {loc_str}")
-            return True, ""
-        except Exception:
-            continue
+                continue
     return False, "No clickable submit button found"
 
 # ---------- Network capture ----------
