@@ -183,6 +183,10 @@ def is_noise_url(url: str) -> bool:
         "doubleclick",
         "google.com/pagead",
         "google.com/ccm",
+        "google.com/recaptcha",
+        "recaptcha.net/recaptcha",
+        "challenges.cloudflare.com",
+        "hcaptcha.com",
         "g/collect",
         "maps.googleapis.com",
         "fonts.googleapis.com",
@@ -1622,6 +1626,14 @@ async def inject_captcha_token(page, captcha_type: str, token: str) -> None:
             document.querySelectorAll('textarea[name="g-recaptcha-response"]')
                 .forEach(el => { el.value = token; });
 
+            // Ensure grecaptcha.execute returns the solved v3 token on AJAX submit
+            if (window.grecaptcha) {
+                try {
+                    window.grecaptcha.ready = (cb) => { if (typeof cb === 'function') cb(); };
+                    window.grecaptcha.execute = () => Promise.resolve(token);
+                } catch (e) {}
+            }
+
             if (window.___grecaptcha_cfg) {
                 try {
                     const clients = window.___grecaptcha_cfg.clients || {};
@@ -2403,10 +2415,6 @@ async def process_website_inner(
             if DRY_RUN:
                 status = "dryrun"
                 error = "DRY_RUN: submit skipped"
-            elif await detect_captcha_on_page(page):
-                status = "captcha"
-                error = "Captcha detected after submit"
-                await maybe_screenshot(page, "captcha_post", website_id, final_url)
             elif resp_data:
                 interpreted, msg = interpret_submission_response(resp_data)
                 if interpreted != "unknown":
@@ -2415,12 +2423,20 @@ async def process_website_inner(
                 elif await success_text_on_page(page):
                     status = "success"
                     error = ""
+                elif await detect_captcha_on_page(page):
+                    status = "captcha"
+                    error = "Captcha detected after submit"
+                    await maybe_screenshot(page, "captcha_post", website_id, final_url)
                 else:
                     status = "unconfirmed"
                     error = msg or "POST response received without explicit confirmation of success"
             elif await success_text_on_page(page):
                 status = "success"
                 error = ""
+            elif await detect_captcha_on_page(page):
+                status = "captcha"
+                error = "Captcha detected after submit"
+                await maybe_screenshot(page, "captcha_post", website_id, final_url)
             else:
                 status = "failed"
                 error = "Submit clicked but no POST response captured"
