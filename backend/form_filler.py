@@ -1496,17 +1496,6 @@ async def extract_captcha_sitekey(page) -> dict:
     () => {
         const out = {type: null, sitekey: null, action: null};
 
-        // Cloudflare Turnstile
-        const rc = document.querySelector('.g-recaptcha');
-        if (rc) {
-            const sitekey = rc.getAttribute('data-sitekey');
-            const isV3 = document.querySelector('script[src*="recaptcha/api.js?render="]')
-                || document.querySelector('script[src*="recaptcha/api.js?render"]');
-            out.type = isV3 ? 'recaptcha_v3' : 'recaptcha';
-            out.sitekey = sitekey;
-            return out;
-        }
-
         // hCaptcha
         const hc = document.querySelector('.h-captcha, [data-hcaptcha-sitekey]');
         if (hc) {
@@ -1516,6 +1505,7 @@ async def extract_captcha_sitekey(page) -> dict:
             return out;
         }
 
+        // Cloudflare Turnstile
         const ts = document.querySelector(
             '.cf-turnstile, iframe[src*="challenges.cloudflare.com"]'
         );
@@ -1525,6 +1515,7 @@ async def extract_captcha_sitekey(page) -> dict:
                 || (ts.querySelector && ts.querySelector('[data-sitekey]')
                     ? ts.querySelector('[data-sitekey]').getAttribute('data-sitekey')
                     : null);
+            out.action = ts.getAttribute('data-action') || null;
             if (!out.sitekey) {
                 const iframe = document.querySelector('iframe[src*="challenges.cloudflare.com"]');
                 if (iframe) {
@@ -1532,6 +1523,23 @@ async def extract_captcha_sitekey(page) -> dict:
                     if (m) out.sitekey = decodeURIComponent(m[1]);
                 }
             }
+            return out;
+        }
+
+        // Google reCAPTCHA (v2 / v3 / Elementor)
+        const rc = document.querySelector('.g-recaptcha, .elementor-g-recaptcha, [data-sitekey]');
+        if (rc) {
+            const sitekey = rc.getAttribute('data-sitekey');
+            const dtype = (rc.getAttribute('data-type') || '').toLowerCase();
+            const action = rc.getAttribute('data-action') || null;
+            const renderScript = document.querySelector('script[src*="recaptcha/api.js"]');
+            const renderSrc = renderScript ? (renderScript.getAttribute('src') || '') : '';
+            const rm = renderSrc.match(/render=([^&]+)/);
+            const renderVal = rm ? decodeURIComponent(rm[1]) : null;
+            const isV3 = dtype === 'v3' || Boolean(action) || Boolean(renderVal && renderVal !== 'explicit' && renderVal !== 'onload');
+            out.type = isV3 ? 'recaptcha_v3' : 'recaptcha';
+            out.sitekey = sitekey;
+            out.action = action;
             return out;
         }
 
@@ -1544,8 +1552,10 @@ async def extract_captcha_sitekey(page) -> dict:
             }
             if (src.includes('recaptcha/api.js')) {
                 const m = src.match(/render=([^&]+)/);
-                out.type = m ? 'recaptcha_v3' : 'recaptcha';
-                if (m) out.sitekey = m[1];
+                const renderVal = m ? decodeURIComponent(m[1]) : null;
+                const isRealKey = Boolean(renderVal && renderVal !== 'explicit' && renderVal !== 'onload');
+                out.type = isRealKey ? 'recaptcha_v3' : 'recaptcha';
+                if (isRealKey) out.sitekey = renderVal;
                 return out;
             }
             if (src.includes('hcaptcha.com/1/api.js')) {
